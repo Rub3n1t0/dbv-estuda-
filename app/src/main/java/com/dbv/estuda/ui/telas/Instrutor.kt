@@ -43,8 +43,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -78,10 +76,12 @@ import com.dbv.estuda.data.ProvaResumo
 import com.dbv.estuda.data.Repositorio
 import com.dbv.estuda.data.UsuarioLogado
 import com.dbv.estuda.data.nomeArea
+import com.dbv.estuda.ui.comum.Aba
 import com.dbv.estuda.ui.comum.Barra
 import com.dbv.estuda.ui.comum.BarraTopo
 import com.dbv.estuda.ui.comum.Carregando
 import com.dbv.estuda.ui.comum.CartaoNumero
+import com.dbv.estuda.ui.comum.EstruturaComAbas
 import com.dbv.estuda.ui.comum.Insignia
 import com.dbv.estuda.ui.comum.Selo
 import com.dbv.estuda.ui.comum.SeloNota
@@ -121,30 +121,26 @@ fun TelaInstrutor(
 ) {
     val vm = viewModelDoApp(chave = "instrutor-${usuario.id}") { InstrutorViewModel(it.repo, usuario) }
     var aba by rememberSaveable { mutableIntStateOf(0) }
-    val titulos = listOf("Provas", "Turma", "Perguntas")
-    Scaffold(
+    val abas = listOf(
+        Aba("Provas", Icons.Filled.Star),
+        Aba("Turma", Icons.Filled.Person),
+        Aba("Perguntas", Icons.AutoMirrored.Filled.List),
+    )
+    EstruturaComAbas(
+        abas = abas, selecionada = aba, aoSelecionar = { aba = it },
         topBar = {
-            BarraTopo("${titulos[aba]} · ${usuario.clube}") {
+            BarraTopo("${abas[aba].titulo} · ${usuario.clube}") {
                 IconButton(onClick = sair) { Icon(Icons.AutoMirrored.Filled.ExitToApp, "Sair") }
             }
         },
         floatingActionButton = {
             if (aba == 0) ExtendedFloatingActionButton(onClick = novaProva, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Nova prova") })
         },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(aba == 0, { aba = 0 }, { Icon(Icons.Filled.Star, null) }, label = { Text(titulos[0]) })
-                NavigationBarItem(aba == 1, { aba = 1 }, { Icon(Icons.Filled.Person, null) }, label = { Text(titulos[1]) })
-                NavigationBarItem(aba == 2, { aba = 2 }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text(titulos[2]) })
-            }
-        },
-    ) { pad ->
-        Column(Modifier.padding(pad)) {
-            when (aba) {
-                0 -> AbaProvas(vm, abrirProva)
-                1 -> AbaTurma(vm, abrirAluno)
-                else -> ListaEspecialidades(aoAbrir = abrirBanco, cabecalho = { FerramentasBanco(vm) })
-            }
+    ) {
+        when (aba) {
+            0 -> AbaProvas(vm, abrirProva)
+            1 -> AbaTurma(vm, abrirAluno)
+            else -> ListaEspecialidades(aoAbrir = abrirBanco, cabecalho = { FerramentasBanco(vm) })
         }
     }
 }

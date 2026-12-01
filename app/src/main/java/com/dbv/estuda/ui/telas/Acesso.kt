@@ -5,6 +5,7 @@ package com.dbv.estuda.ui.telas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -72,46 +74,49 @@ fun TelaLogin(aoEntrar: (Usuario) -> Unit, aoCadastrar: () -> Unit) {
 
     fun entrar(n: String = nome, s: String = senha) = vm.entrar(n, s)
 
-    Column(
-        Modifier.fillMaxSize().background(Azul).verticalScroll(rememberScrollState()).imePadding().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Spacer(Modifier.height(32.dp))
-        Text(buildAnnotatedString {
-            append("DBV Estuda")
-            withStyle(SpanStyle(color = Amarelo)) { append("+") }
-        }, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
-        Text("Perguntas, provas e desempenho nas especialidades do Clube de Desbravadores.",
-            color = Color(0xFFC9D6EA))
-        Spacer(Modifier.height(8.dp))
-        Surface(shape = RoundedCornerShape(20.dp), color = Color.White) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Entrar", style = MaterialTheme.typography.titleLarge, color = Azul)
-                OutlinedTextField(nome, { nome = it; vm.limparErro() }, label = { Text("Nome") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(senha, { senha = it; vm.limparErro() }, label = { Text("Senha") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth())
-                estado.erro?.let { Text(it, color = Vermelho) }
-                Button(onClick = { entrar() }, enabled = nome.isNotBlank() && senha.isNotBlank() && !estado.processando,
-                    modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Entrar") }
-                TextButton(onClick = aoCadastrar, modifier = Modifier.fillMaxWidth()) { Text("Criar uma conta") }
-            }
-        }
-        Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF14365A)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Contas de demonstração", color = Amarelo, fontWeight = FontWeight.Bold)
-                listOf(
-                    Triple("Ana Souza", "aguias2026", "Desbravadora"),
-                    Triple("Carlos Lima", "instrutor26", "Instrutor"),
-                ).forEach { (n, s, p) ->
-                    OutlinedButton(onClick = { nome = n; senha = s; entrar(n, s) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("$p · $n", color = Color.White)
-                    }
+    // Em tablet/paisagem o formulário fica centralizado com no máximo 520 dp de largura.
+    Box(Modifier.fillMaxSize().background(Azul), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max = 520.dp).fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Spacer(Modifier.height(32.dp))
+            Text(buildAnnotatedString {
+                append("DBV Estuda")
+                withStyle(SpanStyle(color = Amarelo)) { append("+") }
+            }, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Perguntas, provas e desempenho nas especialidades do Clube de Desbravadores.",
+                color = Color(0xFFC9D6EA))
+            Spacer(Modifier.height(8.dp))
+            Surface(shape = RoundedCornerShape(20.dp), color = Color.White) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Entrar", style = MaterialTheme.typography.titleLarge, color = Azul)
+                    OutlinedTextField(nome, { nome = it; vm.limparErro() }, label = { Text("Nome") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(senha, { senha = it; vm.limparErro() }, label = { Text("Senha") },
+                        singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth())
+                    estado.erro?.let { Text(it, color = Vermelho) }
+                    Button(onClick = { entrar() }, enabled = nome.isNotBlank() && senha.isNotBlank() && !estado.processando,
+                        modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Entrar") }
+                    TextButton(onClick = aoCadastrar, modifier = Modifier.fillMaxWidth()) { Text("Criar uma conta") }
                 }
-                Text("Outros desbravadores: Pedro Henrique, Marina Costa, Júlia Santos (senha dbv2026).",
-                    color = Color(0xFFC9D6EA), style = MaterialTheme.typography.bodySmall)
+            }
+            Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF14365A)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Contas de demonstração", color = Amarelo, fontWeight = FontWeight.Bold)
+                    listOf(
+                        Triple("Ana Souza", "aguias2026", "Desbravadora"),
+                        Triple("Carlos Lima", "instrutor26", "Instrutor"),
+                    ).forEach { (n, s, p) ->
+                        OutlinedButton(onClick = { nome = n; senha = s; entrar(n, s) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("$p · $n", color = Color.White)
+                        }
+                    }
+                    Text("Outros desbravadores: Pedro Henrique, Marina Costa, Júlia Santos (senha dbv2026).",
+                        color = Color(0xFFC9D6EA), style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }

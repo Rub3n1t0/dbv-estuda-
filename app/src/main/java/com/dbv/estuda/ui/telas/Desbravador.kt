@@ -33,8 +33,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -60,8 +58,10 @@ import com.dbv.estuda.data.Repositorio
 import com.dbv.estuda.data.TentativaComNome
 import com.dbv.estuda.data.UsuarioLogado
 import com.dbv.estuda.data.nomeArea
+import com.dbv.estuda.ui.comum.Aba
 import com.dbv.estuda.ui.comum.BarraTopo
 import com.dbv.estuda.ui.comum.CartaoNumero
+import com.dbv.estuda.ui.comum.EstruturaComAbas
 import com.dbv.estuda.ui.comum.GraficoBarras
 import com.dbv.estuda.ui.comum.GraficoLinha
 import com.dbv.estuda.ui.comum.Insignia
@@ -98,27 +98,23 @@ fun TelaDesbravador(
     sair: () -> Unit,
 ) {
     var aba by rememberSaveable { mutableIntStateOf(0) }
-    val titulos = listOf("Início", "Especialidades", "Desempenho")
-    Scaffold(
+    val abas = listOf(
+        Aba("Início", Icons.Filled.Home),
+        Aba("Especialidades", Icons.AutoMirrored.Filled.List),
+        Aba("Desempenho", Icons.Filled.Star),
+    )
+    EstruturaComAbas(
+        abas = abas, selecionada = aba, aoSelecionar = { aba = it },
         topBar = {
-            BarraTopo(if (aba == 0) "Olá, ${usuario.nome.substringBefore(' ')}" else titulos[aba]) {
+            BarraTopo(if (aba == 0) "Olá, ${usuario.nome.substringBefore(' ')}" else abas[aba].titulo) {
                 IconButton(onClick = sair) { Icon(Icons.AutoMirrored.Filled.ExitToApp, "Sair") }
             }
         },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(aba == 0, { aba = 0 }, { Icon(Icons.Filled.Home, null) }, label = { Text(titulos[0]) })
-                NavigationBarItem(aba == 1, { aba = 1 }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text(titulos[1]) })
-                NavigationBarItem(aba == 2, { aba = 2 }, { Icon(Icons.Filled.Star, null) }, label = { Text(titulos[2]) })
-            }
-        },
-    ) { pad ->
-        Column(Modifier.padding(pad)) {
-            when (aba) {
-                0 -> InicioDesbravador(usuario, abrirProva, abrirResultado, irParaEspecialidades = { aba = 1 })
-                1 -> ListaEspecialidades(aoAbrir = abrirEspecialidade)
-                else -> ConteudoDesempenho(usuario.id, abrirResultado)
-            }
+    ) {
+        when (aba) {
+            0 -> InicioDesbravador(usuario, abrirProva, abrirResultado, irParaEspecialidades = { aba = 1 })
+            1 -> ListaEspecialidades(aoAbrir = abrirEspecialidade)
+            else -> ConteudoDesempenho(usuario.id, abrirResultado)
         }
     }
 }
