@@ -50,6 +50,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -60,10 +62,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,7 +73,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dbv.estuda.data.AREAS
-import com.dbv.estuda.data.Especialidade
 import com.dbv.estuda.data.Pergunta
 import com.dbv.estuda.data.ProvaResumo
 import com.dbv.estuda.data.Repositorio
@@ -81,13 +80,13 @@ import com.dbv.estuda.data.UsuarioLogado
 import com.dbv.estuda.data.nomeArea
 import com.dbv.estuda.ui.comum.Barra
 import com.dbv.estuda.ui.comum.BarraTopo
+import com.dbv.estuda.ui.comum.Carregando
 import com.dbv.estuda.ui.comum.CartaoNumero
 import com.dbv.estuda.ui.comum.Insignia
 import com.dbv.estuda.ui.comum.Selo
 import com.dbv.estuda.ui.comum.SeloNota
 import com.dbv.estuda.ui.comum.Titulo
 import com.dbv.estuda.ui.comum.Vazio
-import com.dbv.estuda.ui.comum.container
 import com.dbv.estuda.ui.comum.fmtData
 import com.dbv.estuda.ui.comum.fmtDataCurta
 import com.dbv.estuda.ui.comum.fmtNota
@@ -101,9 +100,13 @@ import com.dbv.estuda.ui.theme.Verde
 import com.dbv.estuda.ui.theme.VerdeClaro
 import com.dbv.estuda.ui.theme.Vermelho
 import com.dbv.estuda.ui.theme.corDaNota
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.dbv.estuda.ui.viewmodel.BancoPerguntasViewModel
+import com.dbv.estuda.ui.viewmodel.EditorPerguntaViewModel
+import com.dbv.estuda.ui.viewmodel.EstadoNovaEspecialidade
+import com.dbv.estuda.ui.viewmodel.InstrutorViewModel
+import com.dbv.estuda.ui.viewmodel.NovaProvaViewModel
+import com.dbv.estuda.ui.viewmodel.ProvaDetalheViewModel
+import com.dbv.estuda.ui.viewmodel.viewModelDoApp
 
 // ---------------- Painel do instrutor ----------------
 
@@ -116,6 +119,7 @@ fun TelaInstrutor(
     abrirBanco: (String) -> Unit,
     sair: () -> Unit,
 ) {
+    val vm = viewModelDoApp(chave = "instrutor-${usuario.id}") { InstrutorViewModel(it.repo, usuario) }
     var aba by rememberSaveable { mutableIntStateOf(0) }
     val titulos = listOf("Provas", "Turma", "Perguntas")
     Scaffold(
@@ -137,17 +141,17 @@ fun TelaInstrutor(
     ) { pad ->
         Column(Modifier.padding(pad)) {
             when (aba) {
-                0 -> AbaProvas(usuario, abrirProva)
-                1 -> AbaTurma(usuario, abrirAluno)
-                else -> ListaEspecialidades(aoAbrir = abrirBanco, cabecalho = { FerramentasBanco(usuario) })
+                0 -> AbaProvas(vm, abrirProva)
+                1 -> AbaTurma(vm, abrirAluno)
+                else -> ListaEspecialidades(aoAbrir = abrirBanco, cabecalho = { FerramentasBanco(vm) })
             }
         }
     }
 }
 
 @Composable
-private fun AbaProvas(usuario: UsuarioLogado, abrirProva: (Long) -> Unit) {
-    val provas by container().repo.provas.provasDoClube(usuario.clube).collectAsState(initial = emptyList())
+private fun AbaProvas(vm: InstrutorViewModel, abrirProva: (Long) -> Unit) {
+    val provas by vm.provas.collectAsState()
     LazyColumn(contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (provas.isEmpty()) item { Vazio("Nenhuma prova criada. Toque em \"Nova prova\" para aplicar uma prova à turma.") }
         items(provas, key = { it.prova.id }) { p -> CartaoProva(p) { abrirProva(p.prova.id) } }
@@ -174,8 +178,8 @@ private fun CartaoProva(p: ProvaResumo, aoClicar: () -> Unit) {
 }
 
 @Composable
-private fun AbaTurma(usuario: UsuarioLogado, abrirAluno: (Long) -> Unit) {
-    val turma by container().repo.desempenho.turma(usuario.clube).collectAsState(initial = emptyList())
+private fun AbaTurma(vm: InstrutorViewModel, abrirAluno: (Long) -> Unit) {
+    val turma by vm.turma.collectAsState()
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
             val comNota = turma.mapNotNull { it.media }
@@ -203,57 +207,42 @@ private fun AbaTurma(usuario: UsuarioLogado, abrirAluno: (Long) -> Unit) {
 
 /** Importar / exportar perguntas em JSON e criar especialidade. */
 @Composable
-private fun FerramentasBanco(usuario: UsuarioLogado) {
-    val c = container()
+private fun FerramentasBanco(vm: InstrutorViewModel) {
     val ctx = LocalContext.current
-    val escopo = rememberCoroutineScope()
-    var dialogoNova by remember { mutableStateOf(false) }
+    val mensagem by vm.mensagem.collectAsState()
+    val novaEspecialidade by vm.novaEspecialidade.collectAsState()
 
-    val importar = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) escopo.launch {
-            val msg = try {
-                val texto = withContext(Dispatchers.IO) {
-                    ctx.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
-                }
-                val r = c.repo.importarJson(texto, usuario.id)
-                "Importado: ${r.perguntasNovas} pergunta(s) nova(s) em ${r.especialidades} especialidade(s). ${r.ignoradas} ignorada(s)."
-            } catch (e: Exception) {
-                "Não foi possível importar: ${e.message}"
-            }
-            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+    // Mostra o aviso uma vez e avisa o ViewModel para não repetir (ex.: na rotação).
+    LaunchedEffect(mensagem) {
+        mensagem?.let {
+            Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+            vm.mensagemMostrada()
         }
     }
+
+    // O seletor de arquivos do sistema só pode ser aberto pela tela; o resto é com o ViewModel.
+    val importar = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importar(ctx.contentResolver, uri)
+    }
     val exportar = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) escopo.launch {
-            val msg = try {
-                val json = c.repo.exportarJson()
-                withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri)!!.bufferedWriter().use { it.write(json) } }
-                "Banco de perguntas exportado."
-            } catch (e: Exception) {
-                "Falha ao exportar: ${e.message}"
-            }
-            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-        }
+        if (uri != null) vm.exportar(ctx.contentResolver, uri)
     }
 
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { dialogoNova = true }) { Text("Nova especialidade") }
+        OutlinedButton(onClick = vm::abrirNovaEspecialidade) { Text("Nova especialidade") }
         OutlinedButton(onClick = { importar.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("Importar JSON") }
         OutlinedButton(onClick = { exportar.launch("perguntas-dbv.json") }) { Text("Exportar JSON") }
     }
-    if (dialogoNova) DialogoNovaEspecialidade(fechar = { dialogoNova = false })
+    novaEspecialidade?.let { DialogoNovaEspecialidade(it, vm) }
 }
 
 @Composable
-private fun DialogoNovaEspecialidade(fechar: () -> Unit) {
-    val c = container()
-    val escopo = rememberCoroutineScope()
+private fun DialogoNovaEspecialidade(estado: EstadoNovaEspecialidade, vm: InstrutorViewModel) {
     var codigo by remember { mutableStateOf("") }
     var nome by remember { mutableStateOf("") }
     var descricao by remember { mutableStateOf("") }
-    var erro by remember { mutableStateOf<String?>(null) }
     AlertDialog(
-        onDismissRequest = fechar,
+        onDismissRequest = vm::fecharNovaEspecialidade,
         title = { Text("Nova especialidade") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -263,22 +252,13 @@ private fun DialogoNovaEspecialidade(fechar: () -> Unit) {
                 val area = Repositorio.areaDoCodigo(codigo.trim())
                 Text(if (area in AREAS) "Área: ${nomeArea(area)}" else "Use um prefixo de área: ${AREAS.keys.joinToString()}",
                     style = MaterialTheme.typography.bodySmall, color = Cinza)
-                erro?.let { Text(it, color = Vermelho) }
+                estado.erro?.let { Text(it, color = Vermelho) }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val cod = codigo.trim()
-                val area = Repositorio.areaDoCodigo(cod)
-                if (cod.length < 4 || area !in AREAS || nome.isBlank()) { erro = "Preencha código válido e nome."; return@TextButton }
-                escopo.launch {
-                    if (c.repo.conteudo.especialidade(cod) != null) { erro = "Esse código já existe."; return@launch }
-                    c.repo.conteudo.salvarEspecialidade(Especialidade(cod, nome.trim(), area, 1, descricao.trim()))
-                    fechar()
-                }
-            }) { Text("Criar") }
+            TextButton(onClick = { vm.criarEspecialidade(codigo, nome, descricao) }, enabled = !estado.salvando) { Text("Criar") }
         },
-        dismissButton = { TextButton(onClick = fechar) { Text("Cancelar") } },
+        dismissButton = { TextButton(onClick = vm::fecharNovaEspecialidade) { Text("Cancelar") } },
     )
 }
 
@@ -286,19 +266,19 @@ private fun DialogoNovaEspecialidade(fechar: () -> Unit) {
 
 @Composable
 fun TelaNovaProva(usuario: UsuarioLogado, aoVoltar: () -> Unit, aoCriar: (Long) -> Unit) {
-    val c = container()
-    val escopo = rememberCoroutineScope()
-    val especialidades by c.repo.conteudo.especialidades().collectAsState(initial = emptyList())
-    val comPerguntas = especialidades.filter { it.qtdPerguntas > 0 }
+    val vm = viewModelDoApp { NovaProvaViewModel(it.repo, usuario) }
+    val comPerguntas by vm.especialidades.collectAsState()
+    val estado by vm.estado.collectAsState()
     var codigo by rememberSaveable { mutableStateOf<String?>(null) }
     var titulo by rememberSaveable { mutableStateOf("") }
     var qtd by rememberSaveable { mutableFloatStateOf(10f) }
     var minima by rememberSaveable { mutableFloatStateOf(70f) }
     var tempo by rememberSaveable { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
-    var erro by remember { mutableStateOf<String?>(null) }
     val esp = comPerguntas.firstOrNull { it.codigo == codigo }
     val maxQtd = (esp?.qtdPerguntas ?: 1).coerceAtLeast(1)
+
+    LaunchedEffect(estado.provaCriada) { estado.provaCriada?.let(aoCriar) }
 
     LaunchedEffect(esp?.codigo) {
         if (esp != null) {
@@ -340,16 +320,10 @@ fun TelaNovaProva(usuario: UsuarioLogado, aoVoltar: () -> Unit, aoCriar: (Long) 
                 Text("As perguntas são sorteadas do banco da especialidade e ficam fixas para toda a turma. Cada desbravador do clube \"${usuario.clube}\" pode entregar uma vez. A ordem das alternativas é embaralhada para cada um.",
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
             }
-            erro?.let { Text(it, color = Vermelho) }
+            estado.erro?.let { Text(it, color = Vermelho) }
             Button(
-                onClick = {
-                    val e = esp ?: run { erro = "Escolha a especialidade."; return@Button }
-                    if (titulo.isBlank()) { erro = "Dê um título à prova."; return@Button }
-                    escopo.launch {
-                        val id = c.repo.criarProva(titulo, e.codigo, qtd.toInt().coerceAtMost(maxQtd), minima.toInt(), tempo, usuario)
-                        aoCriar(id)
-                    }
-                },
+                onClick = { vm.criar(titulo, esp?.codigo, qtd.toInt().coerceAtMost(maxQtd), minima.toInt(), tempo) },
+                enabled = !estado.salvando,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) { Text("Criar e abrir para a turma") }
         }
@@ -360,27 +334,35 @@ fun TelaNovaProva(usuario: UsuarioLogado, aoVoltar: () -> Unit, aoCriar: (Long) 
 
 @Composable
 fun TelaProvaDetalhe(provaId: Long, aoVoltar: () -> Unit, abrirResultado: (Long) -> Unit) {
-    val c = container()
-    val escopo = rememberCoroutineScope()
-    val prova by c.repo.provas.observarProva(provaId).collectAsState(initial = null)
-    val resultados by c.repo.provas.resultadosDaProva(provaId).collectAsState(initial = emptyList())
-    val acertos by c.repo.provas.acertosPorPergunta(provaId).collectAsState(initial = emptyList())
+    val vm = viewModelDoApp(chave = "prova-$provaId") { ProvaDetalheViewModel(it.repo, provaId) }
+    val estado by vm.estado.collectAsState()
+    val excluida by vm.excluida.collectAsState()
+    val erro by vm.erro.collectAsState()
+    val resultados = estado.resultados
     var excluir by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(excluida) { if (excluida) aoVoltar() }
+    LaunchedEffect(erro) { erro?.let { snackbar.showSnackbar(it); vm.erroMostrado() } }
 
     if (excluir) AlertDialog(
         onDismissRequest = { excluir = false },
         title = { Text("Excluir prova?") },
         text = { Text("A prova sai da lista. As notas já registradas continuam no histórico dos desbravadores.") },
-        confirmButton = { TextButton(onClick = { escopo.launch { c.repo.provas.excluir(provaId); aoVoltar() } }) { Text("Excluir", color = Vermelho) } },
+        confirmButton = { TextButton(onClick = { excluir = false; vm.excluir() }) { Text("Excluir", color = Vermelho) } },
         dismissButton = { TextButton(onClick = { excluir = false }) { Text("Cancelar") } },
     )
 
-    Scaffold(topBar = {
-        BarraTopo(prova?.titulo ?: "Prova", aoVoltar) {
-            IconButton(onClick = { excluir = true }) { Icon(Icons.Filled.Delete, "Excluir") }
-        }
-    }) { pad ->
-        val p = prova ?: return@Scaffold
+    Scaffold(
+        topBar = {
+            BarraTopo(estado.prova?.titulo ?: "Prova", aoVoltar) {
+                IconButton(onClick = { excluir = true }) { Icon(Icons.Filled.Delete, "Excluir") }
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { pad ->
+        if (estado.carregando) { Column(Modifier.padding(pad)) { Carregando() }; return@Scaffold }
+        val p = estado.prova ?: return@Scaffold
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -389,14 +371,14 @@ fun TelaProvaDetalhe(provaId: Long, aoVoltar: () -> Unit, abrirResultado: (Long)
                         Text("Mínimo ${p.notaMinima}% · ${if (p.tempoLimiteMin > 0) "${p.tempoLimiteMin} min" else "sem limite de tempo"}",
                             color = Cinza, style = MaterialTheme.typography.bodySmall)
                     }
-                    Switch(p.aberta, { escopo.launch { c.repo.provas.definirAberta(provaId, it) } })
+                    Switch(p.aberta, vm::definirAberta)
                 }
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CartaoNumero(resultados.size.toString(), "entregas", Modifier.weight(1f))
-                    CartaoNumero(resultados.count { it.aprovado }.toString(), "aprovados", Modifier.weight(1f), cor = Verde)
-                    val m = resultados.map { it.nota }.average().takeIf { resultados.isNotEmpty() }
+                    CartaoNumero(estado.aprovados.toString(), "aprovados", Modifier.weight(1f), cor = Verde)
+                    val m = estado.media
                     CartaoNumero(fmtNota(m), "média", Modifier.weight(1f), cor = m?.let { corDaNota(it) } ?: Azul)
                 }
             }
@@ -413,7 +395,7 @@ fun TelaProvaDetalhe(provaId: Long, aoVoltar: () -> Unit, abrirResultado: (Long)
                 }
             }
             item { Titulo("Acertos por pergunta") }
-            itemsIndexed(acertos, key = { _, a -> "a" + a.perguntaId }) { i, a ->
+            itemsIndexed(estado.acertos, key = { _, a -> "a" + a.perguntaId }) { i, a ->
                 val frac = if (a.respondidas > 0) a.acertos.toFloat() / a.respondidas else 0f
                 Column(Modifier.padding(vertical = 6.dp)) {
                     Text("${i + 1}. ${a.enunciado}", style = MaterialTheme.typography.bodyMedium)
@@ -432,24 +414,28 @@ fun TelaProvaDetalhe(provaId: Long, aoVoltar: () -> Unit, abrirResultado: (Long)
 
 @Composable
 fun TelaBancoPerguntas(codigo: String, aoVoltar: () -> Unit, editar: (String, Long) -> Unit) {
-    val c = container()
-    val escopo = rememberCoroutineScope()
-    val esp by c.repo.conteudo.observarEspecialidade(codigo).collectAsState(initial = null)
-    val perguntas by c.repo.conteudo.perguntas(codigo).collectAsState(initial = emptyList())
+    val vm = viewModelDoApp(chave = "banco-$codigo") { BancoPerguntasViewModel(it.repo, codigo) }
+    val esp by vm.especialidade.collectAsState()
+    val perguntas by vm.perguntas.collectAsState()
+    val erro by vm.erro.collectAsState()
     var excluir by remember { mutableStateOf<Pergunta?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(erro) { erro?.let { snackbar.showSnackbar(it); vm.erroMostrado() } }
 
     excluir?.let { p ->
         AlertDialog(
             onDismissRequest = { excluir = null },
             title = { Text("Excluir pergunta?") },
             text = { Text(p.enunciado) },
-            confirmButton = { TextButton(onClick = { escopo.launch { c.repo.conteudo.desativarPergunta(p.id) }; excluir = null }) { Text("Excluir", color = Vermelho) } },
+            confirmButton = { TextButton(onClick = { vm.excluir(p); excluir = null }) { Text("Excluir", color = Vermelho) } },
             dismissButton = { TextButton(onClick = { excluir = null }) { Text("Cancelar") } },
         )
     }
 
     Scaffold(
         topBar = { BarraTopo(esp?.nome ?: codigo, aoVoltar) },
+        snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             ExtendedFloatingActionButton(onClick = { editar(codigo, 0L) }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Pergunta") })
         },
@@ -479,70 +465,30 @@ fun TelaBancoPerguntas(codigo: String, aoVoltar: () -> Unit, editar: (String, Lo
 
 @Composable
 fun TelaEditorPergunta(codigo: String, perguntaId: Long, autorId: Long, aoVoltar: () -> Unit) {
-    val c = container()
-    val escopo = rememberCoroutineScope()
-    var carregada by remember { mutableStateOf(perguntaId == 0L) }
-    var original by remember { mutableStateOf<Pergunta?>(null) }
-    var enunciado by rememberSaveable { mutableStateOf("") }
-    val opcoes = remember { mutableStateListOf("", "", "", "") }
-    var correta by rememberSaveable { mutableIntStateOf(0) }
-    var explicacao by rememberSaveable { mutableStateOf("") }
-    var erro by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(perguntaId) {
-        if (perguntaId != 0L && !carregada) {
-            c.repo.conteudo.pergunta(perguntaId)?.let { p ->
-                original = p
-                enunciado = p.enunciado
-                opcoes.clear(); opcoes.addAll(p.opcoes); while (opcoes.size < 4) opcoes.add("")
-                correta = p.correta
-                explicacao = p.explicacao
-            }
-            carregada = true
-        }
+    val vm = viewModelDoApp(chave = "pergunta-$codigo-$perguntaId") {
+        EditorPerguntaViewModel(it.repo, codigo, perguntaId, autorId)
     }
+    LaunchedEffect(vm.salva) { if (vm.salva) aoVoltar() }
 
     Scaffold(topBar = { BarraTopo(if (perguntaId == 0L) "Nova pergunta" else "Editar pergunta", aoVoltar) }) { pad ->
-        if (!carregada) return@Scaffold
+        if (!vm.carregada) { Column(Modifier.padding(pad)) { Carregando() }; return@Scaffold }
         Column(
             Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OutlinedTextField(enunciado, { enunciado = it }, label = { Text("Enunciado") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(vm.enunciado, { vm.enunciado = it }, label = { Text("Enunciado") }, minLines = 2, modifier = Modifier.fillMaxWidth())
             Text("Alternativas (marque a correta). Deixe em branco as que não usar.", color = Cinza, style = MaterialTheme.typography.bodySmall)
-            opcoes.forEachIndexed { i, o ->
+            vm.opcoes.forEachIndexed { i, o ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = correta == i, onClick = { correta = i })
-                    OutlinedTextField(o, { opcoes[i] = it }, label = { Text("Alternativa ${'A' + i}") }, singleLine = true, modifier = Modifier.weight(1f))
+                    RadioButton(selected = vm.correta == i, onClick = { vm.correta = i })
+                    OutlinedTextField(o, { vm.opcoes[i] = it }, label = { Text("Alternativa ${'A' + i}") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
             }
-            if (opcoes.size < 6) TextButton(onClick = { opcoes.add("") }) { Text("+ alternativa") }
-            OutlinedTextField(explicacao, { explicacao = it }, label = { Text("Explicação (aparece no treino e na revisão)") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-            erro?.let { Text(it, color = Vermelho) }
-            Button(onClick = {
-                // remove alternativas vazias mantendo a correta apontando para o texto certo
-                val textoCorreto = opcoes.getOrNull(correta)?.trim().orEmpty()
-                val validas = opcoes.map { it.trim() }.filter { it.isNotEmpty() }
-                when {
-                    enunciado.isBlank() -> erro = "Escreva o enunciado."
-                    validas.size < 2 -> erro = "Informe pelo menos 2 alternativas."
-                    textoCorreto.isEmpty() -> erro = "A alternativa marcada como correta está vazia."
-                    validas.toSet().size != validas.size -> erro = "Há alternativas repetidas."
-                    else -> escopo.launch {
-                        val idx = validas.indexOf(textoCorreto)
-                        val o = original
-                        if (o == null) {
-                            c.repo.conteudo.inserirPergunta(Pergunta(especialidadeCodigo = codigo, enunciado = enunciado.trim(),
-                                opcoes = validas, correta = idx, explicacao = explicacao.trim(), criadaPor = autorId))
-                        } else {
-                            c.repo.editarPergunta(o.copy(enunciado = enunciado.trim(), opcoes = validas,
-                                correta = idx, explicacao = explicacao.trim()))
-                        }
-                        aoVoltar()
-                    }
-                }
-            }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Salvar") }
-            if (original != null) Text("Se a pergunta já foi respondida, é salva uma nova versão e a antiga continua nas revisões já feitas.",
+            if (vm.opcoes.size < 6) TextButton(onClick = vm::adicionarAlternativa) { Text("+ alternativa") }
+            OutlinedTextField(vm.explicacao, { vm.explicacao = it }, label = { Text("Explicação (aparece no treino e na revisão)") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            vm.erro?.let { Text(it, color = Vermelho) }
+            Button(onClick = vm::salvar, enabled = !vm.salvando, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Salvar") }
+            if (vm.original != null) Text("Se a pergunta já foi respondida, é salva uma nova versão e a antiga continua nas revisões já feitas.",
                 color = Cinza, style = MaterialTheme.typography.bodySmall)
         }
     }
