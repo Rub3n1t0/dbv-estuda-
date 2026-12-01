@@ -19,10 +19,14 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,27 +42,36 @@ import com.dbv.estuda.ui.comum.Carregando
 import com.dbv.estuda.ui.comum.Insignia
 import com.dbv.estuda.ui.comum.Titulo
 import com.dbv.estuda.ui.comum.Vazio
-import com.dbv.estuda.ui.comum.container
 import com.dbv.estuda.ui.comum.fmtNota
 import com.dbv.estuda.ui.theme.AzulClaro
 import com.dbv.estuda.ui.theme.Cinza
 import com.dbv.estuda.ui.theme.corDaNota
+import com.dbv.estuda.ui.viewmodel.EspecialidadeViewModel
+import com.dbv.estuda.ui.viewmodel.viewModelDoApp
+import kotlinx.coroutines.launch
 import java.net.URLEncoder
 
 /** Detalhe da especialidade para o desbravador: descrição, link dos requisitos e treino. */
 @Composable
 fun TelaEspecialidade(codigo: String, aoVoltar: () -> Unit, treinar: (String, Int) -> Unit, abrirResultado: (Long) -> Unit) {
-    val c = container()
-    val usuario = c.sessao.atual.collectAsState().value
-    val esp by c.repo.conteudo.observarEspecialidade(codigo).collectAsState(initial = null)
-    val perguntas by c.repo.conteudo.perguntas(codigo).collectAsState(initial = emptyList())
-    val historico by c.repo.desempenho.historico(usuario?.id ?: -1).collectAsState(initial = emptyList())
-    val minhas = historico.filter { it.tentativa.especialidadeCodigo == codigo }
+    val vm = viewModelDoApp(chave = codigo) { c ->
+        EspecialidadeViewModel(c.repo, codigo, usuarioId = c.sessao.atual.value?.id ?: -1)
+    }
+    val estado by vm.estado.collectAsState()
+    val minhas = estado.minhas
     var qtd by rememberSaveable { mutableIntStateOf(10) }
     val uri = LocalUriHandler.current
+    val snackbar = remember { SnackbarHostState() }
+    val escopo = rememberCoroutineScope()
 
-    Scaffold(topBar = { BarraTopo(esp?.nome ?: "Especialidade", aoVoltar) }) { pad ->
-        val e = esp ?: run { Column(Modifier.padding(pad)) { Carregando() }; return@Scaffold }
+    Scaffold(
+        topBar = { BarraTopo(estado.especialidade?.nome ?: "Especialidade", aoVoltar) },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { pad ->
+        if (estado.carregando) { Column(Modifier.padding(pad)) { Carregando() }; return@Scaffold }
+        val e = estado.especialidade ?: run {
+            Column(Modifier.padding(pad)) { Vazio("Especialidade não encontrada.") }; return@Scaffold
+        }
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -73,21 +86,27 @@ fun TelaEspecialidade(codigo: String, aoVoltar: () -> Unit, treinar: (String, In
             if (e.descricao.isNotBlank()) item { Text(e.descricao) }
             item {
                 OutlinedButton(onClick = {
-                    uri.openUri("https://mda.wiki.br/index.php?search=" + URLEncoder.encode("Especialidade de ${e.nome}", "UTF-8"))
+                    val link = "https://mda.wiki.br/index.php?search=" + URLEncoder.encode("Especialidade de ${e.nome}", "UTF-8")
+                    // openUri lança exceção se o aparelho não tiver navegador; sem o try o app fecharia.
+                    try {
+                        uri.openUri(link)
+                    } catch (ex: Exception) {
+                        escopo.launch { snackbar.showSnackbar("Nenhum navegador disponível para abrir o link.") }
+                    }
                 }, modifier = Modifier.fillMaxWidth()) { Text("Ver requisitos oficiais no MDA Wiki") }
             }
             item {
                 Surface(color = AzulClaro, shape = RoundedCornerShape(16.dp)) {
                     Column(Modifier.padding(16.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Treinar", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("${perguntas.size} perguntas no banco. No treino você vê a resposta certa e a explicação depois de cada pergunta.",
+                        Text("${estado.qtdPerguntas} perguntas no banco. No treino você vê a resposta certa e a explicação depois de cada pergunta.",
                             style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(5, 10, 20, 0).forEach { n ->
                                 FilterChip(qtd == n, { qtd = n }, label = { Text(if (n == 0) "Todas" else "$n") })
                             }
                         }
-                        Button(onClick = { treinar(codigo, qtd) }, enabled = perguntas.isNotEmpty(),
+                        Button(onClick = { treinar(codigo, qtd) }, enabled = estado.qtdPerguntas > 0,
                             modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Começar treino") }
                     }
                 }
@@ -95,7 +114,7 @@ fun TelaEspecialidade(codigo: String, aoVoltar: () -> Unit, treinar: (String, In
             item { Titulo("Minhas tentativas nesta especialidade") }
             if (minhas.isEmpty()) item { Vazio("Nenhuma ainda.") }
             else item {
-                val melhor = minhas.maxOf { it.tentativa.nota }
+                val melhor = estado.melhorNota ?: 0.0
                 Text("Melhor nota: ${fmtNota(melhor)}", color = corDaNota(melhor), fontWeight = FontWeight.Bold)
             }
             items(minhas, key = { it.tentativa.id }) { t -> LinhaTentativa(t) { abrirResultado(t.tentativa.id) } }

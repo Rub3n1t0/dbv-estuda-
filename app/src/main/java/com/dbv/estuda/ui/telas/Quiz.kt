@@ -41,7 +41,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,18 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dbv.estuda.data.Modo
-import com.dbv.estuda.data.Pergunta
 import com.dbv.estuda.data.RespostaDetalhe
-import com.dbv.estuda.data.Repositorio
-import com.dbv.estuda.data.TentativaComNome
-import com.dbv.estuda.data.UsuarioLogado
-import com.dbv.estuda.data.capturar
-import com.dbv.estuda.data.mensagemAmigavel
 import com.dbv.estuda.ui.comum.Barra
 import com.dbv.estuda.ui.comum.BarraTopo
 import com.dbv.estuda.ui.comum.Carregando
@@ -80,136 +69,10 @@ import com.dbv.estuda.ui.theme.Verde
 import com.dbv.estuda.ui.theme.VerdeClaro
 import com.dbv.estuda.ui.theme.Vermelho
 import com.dbv.estuda.ui.theme.VermelhoClaro
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-
-// ---------------- ViewModel ----------------
-
-/** Uma pergunta com as opções embaralhadas. [ordem] guarda os índices originais na ordem exibida. */
-data class ItemQuiz(val pergunta: Pergunta, val ordem: List<Int>)
-
-data class EstadoQuiz(
-    val carregando: Boolean = true,
-    val titulo: String = "",
-    val codigo: String = "",
-    val itens: List<ItemQuiz> = emptyList(),
-    val atual: Int = 0,
-    /** id da pergunta -> índice original escolhido */
-    val escolhas: Map<Long, Int> = emptyMap(),
-    /** No treino, perguntas já conferidas (mostra certo/errado). */
-    val conferidas: Set<Long> = emptySet(),
-    val segundosRestantes: Int? = null,
-    val notaMinima: Int = 70,
-    val erro: String? = null,
-    val salvando: Boolean = false,
-    val tentativaId: Long? = null,
-    /** Mensagem quando a entrega falhou ao gravar no banco (as respostas não se perdem). */
-    val falhaAoSalvar: String? = null,
-)
-
-class QuizViewModel(
-    private val repo: Repositorio,
-    private val usuario: UsuarioLogado,
-    val modo: String,
-    private val codigo: String?,
-    private val provaId: Long?,
-    private val quantidade: Int,
-) : ViewModel() {
-    private val _estado = MutableStateFlow(EstadoQuiz())
-    val estado: StateFlow<EstadoQuiz> = _estado
-    private val inicio = System.currentTimeMillis()
-
-    init {
-        viewModelScope.launch { carregar() }
-    }
-
-    private suspend fun carregar() {
-        if (modo == Modo.PROVA) {
-            // "?: return" encerra a função se a prova não existir; daqui pra baixo prova nunca é nula.
-            val prova = provaId?.let { repo.provas.prova(it) } ?: return falhar("Prova não encontrada.")
-            when {
-                !prova.aberta -> return falhar("Esta prova está fechada pelo instrutor.")
-                repo.provas.tentativasNaProva(prova.id, usuario.id) > 0 -> return falhar("Você já fez esta prova.")
-            }
-            val qs = repo.provas.perguntasDaProva(prova.id)
-            if (qs.isEmpty()) return falhar("Esta prova não tem perguntas.")
-            _estado.value = EstadoQuiz(
-                carregando = false, titulo = prova.titulo, codigo = prova.especialidadeCodigo,
-                itens = qs.map { embaralhar(it) }, notaMinima = prova.notaMinima,
-                segundosRestantes = if (prova.tempoLimiteMin > 0) prova.tempoLimiteMin * 60 else null,
-            )
-            if (prova.tempoLimiteMin > 0) iniciarRelogio()
-        } else {
-            val esp = codigo?.let { repo.conteudo.especialidade(it) } ?: return falhar("Especialidade não encontrada.")
-            val qs = repo.conteudo.perguntasAtivas(esp.codigo).shuffled().let { if (quantidade > 0) it.take(quantidade) else it }
-            if (qs.isEmpty()) return falhar("Esta especialidade ainda não tem perguntas.")
-            _estado.value = EstadoQuiz(carregando = false, titulo = "Treino · ${esp.nome}", codigo = esp.codigo,
-                itens = qs.map { embaralhar(it) })
-        }
-    }
-
-    private fun embaralhar(p: Pergunta) = ItemQuiz(p, p.opcoes.indices.shuffled())
-
-    private fun falhar(msg: String) {
-        _estado.value = EstadoQuiz(carregando = false, erro = msg)
-    }
-
-    private fun iniciarRelogio() {
-        viewModelScope.launch {
-            while (true) {
-                delay(1000)
-                val s = _estado.value
-                if (s.tentativaId != null || s.salvando) break
-                val r = (s.segundosRestantes ?: break) - 1
-                _estado.update { it.copy(segundosRestantes = r) }
-                if (r <= 0) { finalizar(); break }
-            }
-        }
-    }
-
-    fun escolher(indiceOriginal: Int) {
-        val s = _estado.value
-        val p = s.itens.getOrNull(s.atual)?.pergunta ?: return
-        if (p.id in s.conferidas) return
-        _estado.update { it.copy(escolhas = it.escolhas + (p.id to indiceOriginal)) }
-    }
-
-    fun conferir() {
-        val s = _estado.value
-        val p = s.itens.getOrNull(s.atual)?.pergunta ?: return
-        if (p.id in s.escolhas) _estado.update { it.copy(conferidas = it.conferidas + p.id) }
-    }
-
-    fun irPara(i: Int) {
-        _estado.update { it.copy(atual = i.coerceIn(0, (it.itens.size - 1).coerceAtLeast(0))) }
-    }
-
-    fun finalizar() {
-        val s = _estado.value
-        if (s.salvando || s.tentativaId != null || s.itens.isEmpty()) return
-        _estado.update { it.copy(salvando = true) }
-        viewModelScope.launch {
-            capturar {
-                repo.salvarTentativa(
-                    usuarioId = usuario.id, codigo = s.codigo, provaId = provaId, modo = modo, inicio = inicio,
-                    perguntas = s.itens.map { it.pergunta }, escolhas = s.escolhas, notaMinima = s.notaMinima,
-                )
-            }.onSuccess { id ->
-                _estado.update { it.copy(salvando = false, tentativaId = id) }
-            }.onFailure { e ->
-                // As respostas continuam na tela; o usuário pode tentar entregar de novo.
-                _estado.update { it.copy(salvando = false, falhaAoSalvar = mensagemAmigavel(e, "Não foi possível salvar suas respostas.")) }
-            }
-        }
-    }
-
-    fun dispensarFalha() {
-        _estado.update { it.copy(falhaAoSalvar = null) }
-    }
-}
+import com.dbv.estuda.ui.viewmodel.EstadoQuiz
+import com.dbv.estuda.ui.viewmodel.QuizViewModel
+import com.dbv.estuda.ui.viewmodel.ResultadoViewModel
+import com.dbv.estuda.ui.viewmodel.viewModelDoApp
 
 // ---------------- Tela do quiz ----------------
 
@@ -220,11 +83,7 @@ fun TelaQuiz(
 ) {
     val c = container()
     val usuario = c.sessao.atual.collectAsState().value ?: return
-    val vm: QuizViewModel = viewModel(factory = object : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            QuizViewModel(c.repo, usuario, modo, codigo, provaId, quantidade) as T
-    })
+    val vm = viewModelDoApp { QuizViewModel(it.repo, usuario, modo, codigo, provaId, quantidade) }
     val s by vm.estado.collectAsState()
     var confirmarSaida by remember { mutableStateOf(false) }
     var confirmarEntrega by remember { mutableStateOf(false) }
@@ -366,19 +225,17 @@ private fun CorpoQuiz(s: EstadoQuiz, vm: QuizViewModel, pedirEntrega: () -> Unit
 
 // ---------------- Resultado ----------------
 
-private data class DadosResultado(val tentativa: TentativaComNome?, val respostas: List<RespostaDetalhe>)
-
 @Composable
 fun TelaResultado(tentativaId: Long, aoVoltar: () -> Unit, treinarDeNovo: (String) -> Unit) {
-    val repo = container().repo
-    val sessao = container().sessao.atual.collectAsState().value
-    val dados by produceState<DadosResultado?>(null, tentativaId) {
-        value = DadosResultado(repo.desempenho.tentativa(tentativaId), repo.desempenho.respostas(tentativaId))
+    val vm = viewModelDoApp(chave = "resultado-$tentativaId") { c ->
+        ResultadoViewModel(c.repo, tentativaId, usuarioLogadoId = c.sessao.atual.value?.id)
     }
+    val d by vm.estado.collectAsState()
     Scaffold(topBar = { BarraTopo("Resultado", aoVoltar) }) { pad ->
-        val d = dados
-        if (d == null) { Column(Modifier.padding(pad)) { Carregando() }; return@Scaffold }
-        val t = d.tentativa ?: run { Column(Modifier.padding(pad)) { Vazio("Tentativa não encontrada.") }; return@Scaffold }
+        if (d.carregando) { Column(Modifier.padding(pad)) { Carregando() }; return@Scaffold }
+        val t = d.tentativa ?: run {
+            Column(Modifier.padding(pad)) { Vazio(d.erro ?: "Tentativa não encontrada.") }; return@Scaffold
+        }
         val nota = t.tentativa.nota
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
@@ -399,7 +256,7 @@ fun TelaResultado(tentativaId: Long, aoVoltar: () -> Unit, treinarDeNovo: (Strin
                     }
                 }
             }
-            if (t.tentativa.modo == Modo.TREINO && sessao?.id == t.tentativa.usuarioId) item {
+            if (d.podeTreinarDeNovo) item {
                 Button(onClick = { treinarDeNovo(t.tentativa.especialidadeCodigo) }, modifier = Modifier.fillMaxWidth()) { Text("Treinar de novo") }
             }
             item { Titulo("Revisão das respostas") }

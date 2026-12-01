@@ -40,8 +40,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,7 +65,6 @@ import com.dbv.estuda.ui.comum.Selo
 import com.dbv.estuda.ui.comum.SeloNota
 import com.dbv.estuda.ui.comum.Titulo
 import com.dbv.estuda.ui.comum.Vazio
-import com.dbv.estuda.ui.comum.container
 import com.dbv.estuda.ui.comum.fmtData
 import com.dbv.estuda.ui.comum.fmtDataCurta
 import com.dbv.estuda.ui.comum.fmtNota
@@ -80,6 +77,10 @@ import com.dbv.estuda.ui.theme.Verde
 import com.dbv.estuda.ui.theme.VerdeClaro
 import com.dbv.estuda.ui.theme.corDaArea
 import com.dbv.estuda.ui.theme.corDaNota
+import com.dbv.estuda.ui.viewmodel.CatalogoViewModel
+import com.dbv.estuda.ui.viewmodel.DesempenhoViewModel
+import com.dbv.estuda.ui.viewmodel.InicioViewModel
+import com.dbv.estuda.ui.viewmodel.viewModelDoApp
 
 /** Tela principal do desbravador, com três abas. */
 @Composable
@@ -123,30 +124,28 @@ private fun InicioDesbravador(
     abrirResultado: (Long) -> Unit,
     irParaEspecialidades: () -> Unit,
 ) {
-    val repo = container().repo
-    val provas by repo.provas.provasDoAluno(usuario.clube, usuario.id).collectAsState(initial = emptyList())
-    val historico by repo.desempenho.historico(usuario.id).collectAsState(initial = emptyList())
-    val media = historico.map { it.tentativa.nota }.average().takeIf { historico.isNotEmpty() }
+    val vm = viewModelDoApp(chave = "inicio-${usuario.id}") { InicioViewModel(it.repo, usuario) }
+    val estado by vm.estado.collectAsState()
+    val media = estado.media
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CartaoNumero(fmtNota(media), "média geral", Modifier.weight(1f), cor = media?.let { corDaNota(it) } ?: Azul)
-                CartaoNumero(historico.size.toString(), "tentativas", Modifier.weight(1f))
-                CartaoNumero(historico.count { it.tentativa.modo == Modo.PROVA && it.tentativa.aprovado }.toString(),
-                    "provas aprovadas", Modifier.weight(1f), cor = Verde)
+                CartaoNumero(estado.tentativas.toString(), "tentativas", Modifier.weight(1f))
+                CartaoNumero(estado.provasAprovadas.toString(), "provas aprovadas", Modifier.weight(1f), cor = Verde)
             }
         }
         item { Titulo("Provas do clube") }
-        if (provas.isEmpty()) item { Vazio("Nenhuma prova aberta no momento. Enquanto isso, treine nas especialidades!") }
-        items(provas, key = { "p" + it.prova.id }) { p -> CartaoProvaAluno(p, abrirProva, abrirResultado) }
+        if (estado.provas.isEmpty()) item { Vazio("Nenhuma prova aberta no momento. Enquanto isso, treine nas especialidades!") }
+        items(estado.provas, key = { "p" + it.prova.id }) { p -> CartaoProvaAluno(p, abrirProva, abrirResultado) }
         item {
             Spacer(Modifier.height(4.dp))
             Button(onClick = irParaEspecialidades, modifier = Modifier.fillMaxWidth()) { Text("Treinar uma especialidade") }
         }
         item { Titulo("Últimas atividades") }
-        if (historico.isEmpty()) item { Vazio("Você ainda não respondeu nenhum teste.") }
-        items(historico.take(5), key = { "t" + it.tentativa.id }) { t -> LinhaTentativa(t) { abrirResultado(t.tentativa.id) } }
+        if (estado.ultimas.isEmpty()) item { Vazio("Você ainda não respondeu nenhum teste.") }
+        items(estado.ultimas, key = { "t" + it.tentativa.id }) { t -> LinhaTentativa(t) { abrirResultado(t.tentativa.id) } }
     }
 }
 
@@ -198,26 +197,21 @@ fun LinhaTentativa(t: TentativaComNome, aoClicar: () -> Unit) {
 /** Catálogo com busca e filtro por área. Reaproveitado pelo instrutor. */
 @Composable
 fun ListaEspecialidades(aoAbrir: (String) -> Unit, cabecalho: @Composable () -> Unit = {}) {
-    val repo = container().repo
-    val todas by repo.conteudo.especialidades().collectAsState(initial = emptyList())
-    var busca by rememberSaveable { mutableStateOf("") }
-    var area by rememberSaveable { mutableStateOf("TODAS") }
-    val areasPresentes = remember(todas) { todas.map { it.area }.distinct() }
-    val chave = Repositorio.normalizar(busca)
-    val lista = todas.filter { (area == "TODAS" || it.area == area) &&
-        (chave.isBlank() || Repositorio.normalizar(it.nome).contains(chave) || it.codigo.lowercase().contains(chave)) }
+    val vm = viewModelDoApp { CatalogoViewModel(it.repo) }
+    val estado by vm.estado.collectAsState()
+    val lista = estado.lista
 
     Column(Modifier.fillMaxSize()) {
         cabecalho()
         OutlinedTextField(
-            busca, { busca = it }, placeholder = { Text("Buscar por nome ou código") },
+            vm.busca, vm::mudarBusca, placeholder = { Text("Buscar por nome ou código") },
             leadingIcon = { Icon(Icons.Filled.Search, null) }, singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         )
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(area == "TODAS", { area = "TODAS" }, label = { Text("Todas") })
-            AREAS.keys.filter { it in areasPresentes }.forEach { a ->
-                FilterChip(area == a, { area = a }, label = { Text(nomeArea(a)) })
+            FilterChip(vm.area == CatalogoViewModel.TODAS, { vm.mudarArea(CatalogoViewModel.TODAS) }, label = { Text("Todas") })
+            AREAS.keys.filter { it in estado.areasPresentes }.forEach { a ->
+                FilterChip(vm.area == a, { vm.mudarArea(a) }, label = { Text(nomeArea(a)) })
             }
         }
         Text("${lista.size} especialidade(s)", color = Cinza, style = MaterialTheme.typography.bodySmall,
@@ -247,38 +241,31 @@ private fun LinhaEspecialidade(e: EspecialidadeResumo, aoClicar: () -> Unit) {
 /** Painel de desempenho de um desbravador. Usado pelo próprio desbravador e pelo instrutor. */
 @Composable
 fun ConteudoDesempenho(usuarioId: Long, abrirResultado: (Long) -> Unit) {
-    val repo = container().repo
-    val historico by repo.desempenho.historico(usuarioId).collectAsState(initial = emptyList())
-    val porArea by repo.desempenho.mediaPorArea(usuarioId).collectAsState(initial = emptyList())
-    val provas = historico.filter { it.tentativa.modo == Modo.PROVA }
-    val treinos = historico.filter { it.tentativa.modo == Modo.TREINO }
-    // melhor nota por especialidade
-    val porEspecialidade = historico.groupBy { it.tentativa.especialidadeCodigo }
-        .map { (_, l) -> l.maxBy { it.tentativa.nota } }.sortedByDescending { it.tentativa.nota }
+    val vm = viewModelDoApp(chave = "desempenho-$usuarioId") { DesempenhoViewModel(it.repo, usuarioId) }
+    val estado by vm.estado.collectAsState()
+    val historico = estado.historico
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val m = historico.map { it.tentativa.nota }.average().takeIf { historico.isNotEmpty() }
+                val m = estado.media
                 CartaoNumero(fmtNota(m), "média geral", Modifier.weight(1f), cor = m?.let { corDaNota(it) } ?: Azul)
-                val acertos = historico.sumOf { it.tentativa.acertos }
-                val total = historico.sumOf { it.tentativa.total }
-                CartaoNumero(if (total > 0) "${acertos * 100 / total}%" else "–", "de acertos", Modifier.weight(1f))
+                CartaoNumero(estado.percentualAcertos?.let { "$it%" } ?: "–", "de acertos", Modifier.weight(1f))
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CartaoNumero("${provas.count { it.tentativa.aprovado }}/${provas.size}", "provas aprovadas", Modifier.weight(1f), cor = Verde)
-                CartaoNumero(treinos.size.toString(), "treinos", Modifier.weight(1f))
+                CartaoNumero("${estado.provasAprovadas}/${estado.provasFeitas}", "provas aprovadas", Modifier.weight(1f), cor = Verde)
+                CartaoNumero(estado.treinos.toString(), "treinos", Modifier.weight(1f))
             }
         }
         item { Titulo("Evolução (últimas 12)") }
-        item { GraficoLinha(historico.take(12).reversed().map { it.tentativa.nota }) }
+        item { GraficoLinha(estado.evolucao) }
         item { Titulo("Média por área") }
-        if (porArea.isEmpty()) item { Vazio("Sem dados ainda.") }
-        else item { GraficoBarras(porArea.map { Triple(nomeArea(it.area), it.media, corDaArea(it.area)) }) }
+        if (estado.porArea.isEmpty()) item { Vazio("Sem dados ainda.") }
+        else item { GraficoBarras(estado.porArea.map { Triple(nomeArea(it.area), it.media, corDaArea(it.area)) }) }
         item { Titulo("Melhor nota por especialidade") }
-        items(porEspecialidade, key = { "m" + it.tentativa.id }) { t ->
+        items(estado.melhorPorEspecialidade, key = { "m" + it.tentativa.id }) { t ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(t.especialidadeNome, Modifier.weight(1f))
                 Text(fmtDataCurta(t.tentativa.fim) + "  ", color = Cinza, style = MaterialTheme.typography.bodySmall)
@@ -294,7 +281,9 @@ fun ConteudoDesempenho(usuarioId: Long, abrirResultado: (Long) -> Unit) {
 /** Desempenho de um desbravador visto pelo instrutor. */
 @Composable
 fun TelaDesempenhoAluno(usuarioId: Long, aoVoltar: () -> Unit, abrirResultado: (Long) -> Unit) {
-    val u by container().repo.usuarios.observar(usuarioId).collectAsState(initial = null)
+    // Mesma chave do ConteudoDesempenho: os dois usam a mesma instância do ViewModel.
+    val vm = viewModelDoApp(chave = "desempenho-$usuarioId") { DesempenhoViewModel(it.repo, usuarioId) }
+    val u = vm.estado.collectAsState().value.usuario
     Scaffold(topBar = { BarraTopo(u?.nome ?: "Desempenho", aoVoltar) }) { pad ->
         Column(Modifier.padding(pad)) {
             u?.classe?.let {
