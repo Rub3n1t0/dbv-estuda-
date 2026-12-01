@@ -9,3 +9,8 @@ build/
 .cxx
 *.apk
 *.aab
+
+# Chave de assinatura: nunca no Git
+keystore.properties
+*.jks
+*.keystore
