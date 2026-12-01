@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,9 +23,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -68,6 +72,7 @@ import com.dbv.estuda.ui.comum.Vazio
 import com.dbv.estuda.ui.comum.fmtData
 import com.dbv.estuda.ui.comum.fmtDataCurta
 import com.dbv.estuda.ui.comum.fmtNota
+import com.dbv.estuda.ui.theme.Amarelo
 import com.dbv.estuda.ui.theme.AmareloClaro
 import com.dbv.estuda.ui.theme.AmareloTexto
 import com.dbv.estuda.ui.theme.Azul
@@ -80,6 +85,7 @@ import com.dbv.estuda.ui.theme.corDaNota
 import com.dbv.estuda.ui.viewmodel.CatalogoViewModel
 import com.dbv.estuda.ui.viewmodel.DesempenhoViewModel
 import com.dbv.estuda.ui.viewmodel.InicioViewModel
+import com.dbv.estuda.ui.viewmodel.VersiculoViewModel
 import com.dbv.estuda.ui.viewmodel.viewModelDoApp
 
 /** Tela principal do desbravador, com três abas. */
@@ -129,6 +135,7 @@ private fun InicioDesbravador(
     val media = estado.media
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { CartaoVersiculo() }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CartaoNumero(fmtNota(media), "média geral", Modifier.weight(1f), cor = media?.let { corDaNota(it) } ?: Azul)
@@ -146,6 +153,44 @@ private fun InicioDesbravador(
         item { Titulo("Últimas atividades") }
         if (estado.ultimas.isEmpty()) item { Vazio("Você ainda não respondeu nenhum teste.") }
         items(estado.ultimas, key = { "t" + it.tentativa.id }) { t -> LinhaTentativa(t) { abrirResultado(t.tentativa.id) } }
+    }
+}
+
+/** Versículo do dia, vindo da bible-api.com (Ktor) com cache no Room. */
+@Composable
+private fun CartaoVersiculo() {
+    val vm = viewModelDoApp { VersiculoViewModel(it.versiculos) }
+    val s by vm.estado.collectAsState()
+    // cópias locais: permitem o smart cast (sem precisar de !!)
+    val v = s.versiculo
+    val erro = s.erro
+
+    Surface(color = Azul, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Versículo do dia", color = Amarelo, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (s.buscando) {
+                    CircularProgressIndicator(Modifier.size(20.dp), color = Amarelo, strokeWidth = 2.dp)
+                } else {
+                    IconButton(onClick = vm::outro, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Outro versículo", tint = Color.White)
+                    }
+                }
+            }
+            when {
+                v != null -> {
+                    Text("“${v.texto}”", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    Text("${v.referencia} · ${v.traducao}", color = Color(0xFFC9D6EA), style = MaterialTheme.typography.bodySmall)
+                    // Tem versículo salvo mas a rede falhou: avisa sem esconder o conteúdo.
+                    erro?.let { Text("$it Mostrando o último versículo salvo.", color = Amarelo, style = MaterialTheme.typography.bodySmall) }
+                }
+                erro != null -> {
+                    Text(erro, color = Color.White)
+                    OutlinedButton(onClick = vm::outro) { Text("Tentar de novo", color = Color.White) }
+                }
+                else -> Text("Buscando…", color = Color(0xFFC9D6EA))
+            }
+        }
     }
 }
 
