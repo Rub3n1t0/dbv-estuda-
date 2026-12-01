@@ -61,6 +61,8 @@ import com.dbv.estuda.data.RespostaDetalhe
 import com.dbv.estuda.data.Repositorio
 import com.dbv.estuda.data.TentativaComNome
 import com.dbv.estuda.data.UsuarioLogado
+import com.dbv.estuda.data.capturar
+import com.dbv.estuda.data.mensagemAmigavel
 import com.dbv.estuda.ui.comum.Barra
 import com.dbv.estuda.ui.comum.BarraTopo
 import com.dbv.estuda.ui.comum.Carregando
@@ -104,6 +106,8 @@ data class EstadoQuiz(
     val erro: String? = null,
     val salvando: Boolean = false,
     val tentativaId: Long? = null,
+    /** Mensagem quando a entrega falhou ao gravar no banco (as respostas não se perdem). */
+    val falhaAoSalvar: String? = null,
 )
 
 class QuizViewModel(
@@ -124,13 +128,14 @@ class QuizViewModel(
 
     private suspend fun carregar() {
         if (modo == Modo.PROVA) {
-            val prova = provaId?.let { repo.provas.prova(it) }
+            // "?: return" encerra a função se a prova não existir; daqui pra baixo prova nunca é nula.
+            val prova = provaId?.let { repo.provas.prova(it) } ?: return falhar("Prova não encontrada.")
             when {
-                prova == null -> return falhar("Prova não encontrada.")
                 !prova.aberta -> return falhar("Esta prova está fechada pelo instrutor.")
                 repo.provas.tentativasNaProva(prova.id, usuario.id) > 0 -> return falhar("Você já fez esta prova.")
             }
-            val qs = repo.provas.perguntasDaProva(prova!!.id)
+            val qs = repo.provas.perguntasDaProva(prova.id)
+            if (qs.isEmpty()) return falhar("Esta prova não tem perguntas.")
             _estado.value = EstadoQuiz(
                 carregando = false, titulo = prova.titulo, codigo = prova.especialidadeCodigo,
                 itens = qs.map { embaralhar(it) }, notaMinima = prova.notaMinima,
@@ -187,12 +192,22 @@ class QuizViewModel(
         if (s.salvando || s.tentativaId != null || s.itens.isEmpty()) return
         _estado.update { it.copy(salvando = true) }
         viewModelScope.launch {
-            val id = repo.salvarTentativa(
-                usuarioId = usuario.id, codigo = s.codigo, provaId = provaId, modo = modo, inicio = inicio,
-                perguntas = s.itens.map { it.pergunta }, escolhas = s.escolhas, notaMinima = s.notaMinima,
-            )
-            _estado.update { it.copy(salvando = false, tentativaId = id) }
+            capturar {
+                repo.salvarTentativa(
+                    usuarioId = usuario.id, codigo = s.codigo, provaId = provaId, modo = modo, inicio = inicio,
+                    perguntas = s.itens.map { it.pergunta }, escolhas = s.escolhas, notaMinima = s.notaMinima,
+                )
+            }.onSuccess { id ->
+                _estado.update { it.copy(salvando = false, tentativaId = id) }
+            }.onFailure { e ->
+                // As respostas continuam na tela; o usuário pode tentar entregar de novo.
+                _estado.update { it.copy(salvando = false, falhaAoSalvar = mensagemAmigavel(e, "Não foi possível salvar suas respostas.")) }
+            }
         }
+    }
+
+    fun dispensarFalha() {
+        _estado.update { it.copy(falhaAoSalvar = null) }
     }
 }
 
@@ -232,6 +247,16 @@ fun TelaQuiz(
             text = { Text(if (brancos > 0) "Você deixou $brancos pergunta(s) em branco. Depois de entregar não é possível alterar." else "Depois de entregar não é possível alterar as respostas.") },
             confirmButton = { TextButton(onClick = { confirmarEntrega = false; vm.finalizar() }) { Text("Entregar") } },
             dismissButton = { TextButton(onClick = { confirmarEntrega = false }) { Text("Revisar") } },
+        )
+    }
+
+    s.falhaAoSalvar?.let { msg ->
+        AlertDialog(
+            onDismissRequest = vm::dispensarFalha,
+            title = { Text("Não foi possível entregar") },
+            text = { Text(msg) },
+            confirmButton = { TextButton(onClick = { vm.dispensarFalha(); vm.finalizar() }) { Text("Tentar de novo") } },
+            dismissButton = { TextButton(onClick = vm::dispensarFalha) { Text("Fechar") } },
         )
     }
 
