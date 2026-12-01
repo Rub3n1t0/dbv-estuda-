@@ -11,6 +11,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # "true" quando os secrets da chave de assinatura foram cadastrados no repositório
+      # (Settings › Secrets and variables › Actions). Sem eles, só sai o APK de teste.
+      TEM_CHAVE: ${{ secrets.KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,19 +30,58 @@ jobs:
       - name: Compilar APK de teste
         run: gradle assembleDebug --stacktrace
 
-      - name: Publicar APK
+      # ---------- Release assinado (só se os secrets existirem) ----------
+
+      - name: Montar a chave de assinatura a partir dos secrets
+        if: env.TEM_CHAVE == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > dbv-estuda.jks
+          printf 'storeFile=dbv-estuda.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+
+      - name: Compilar APK e AAB assinados
+        if: env.TEM_CHAVE == 'true'
+        run: gradle assembleRelease bundleRelease --stacktrace
+
+      - name: Apagar a chave da máquina do GitHub
+        if: always() && env.TEM_CHAVE == 'true'
+        run: rm -f dbv-estuda.jks keystore.properties
+
+      # ---------- Publicação ----------
+
+      - name: Publicar APK de teste (aba Actions)
         uses: actions/upload-artifact@v4
         with:
-          name: DBV-Estuda-APK
+          name: DBV-Estuda-APK-teste
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Publicar link direto do APK
+      - name: Publicar APK e AAB assinados (aba Actions)
+        if: env.TEM_CHAVE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DBV-Estuda-assinado
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/bundle/release/app-release.aab
+
+      - name: Publicar link direto (página Releases)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk DBV-Estuda.apk
+          if [ "$TEM_CHAVE" = "true" ]; then
+            cp app/build/outputs/apk/release/app-release.apk DBV-Estuda.apk
+            NOTA="APK assinado (release) gerado automaticamente. Baixe DBV-Estuda.apk no celular Android e instale."
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk DBV-Estuda.apk
+            NOTA="APK de teste gerado automaticamente. Baixe DBV-Estuda.apk no celular Android e instale."
+          fi
           gh release delete ultima-versao --yes --cleanup-tag || true
           gh release create ultima-versao DBV-Estuda.apk \
             --title "DBV Estuda+ (última versão)" \
-            --notes "APK de teste gerado automaticamente. Baixe DBV-Estuda.apk no celular Android e instale." \
+            --notes "$NOTA" \
             --latest
