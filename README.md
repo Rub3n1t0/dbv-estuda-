@@ -4,21 +4,47 @@ Membros do Grupo (Kelly Dantas, Rubens, Iuji, Wesley)
 
 App de perguntas e respostas para Desbravadores: treinar especialidades, aplicar provas e acompanhar o desempenho. Visual baseado no protótipo [Prot_DBV](https://well-2003.github.io/Prot_DBV/) (azul `#0E2A47` e amarelo `#F5B700`).
 
+## Capturas de tela
+
+| Login | Início (versículo do dia) | Treino | Desempenho | Instrutor (tablet) |
+|---|---|---|---|---|
+| ![Login](docs/telas/login.png) | ![Início](docs/telas/inicio.png) | ![Treino](docs/telas/treino.png) | ![Desempenho](docs/telas/desempenho.png) | ![Instrutor](docs/telas/instrutor-tablet.png) |
+
 ## Tecnologias
 
 - **Kotlin** + **Jetpack Compose** (Material 3)
-- **Room** (SQLite): os dados ficam salvos no aparelho, inclusive sem internet
-- Navigation Compose, ViewModel, Coroutines/Flow
+- **Arquitetura MVVM**: um ViewModel por tela, estado exposto em `StateFlow`
+- **Room** (SQLite): banco principal; os dados ficam no aparelho, inclusive sem internet
+- **Ktor Client** (OkHttp) + **kotlinx.serialization**: consumo da API [bible-api.com](https://bible-api.com/) (versículo do dia)
+- Navigation Compose, Coroutines/Flow
 - `minSdk 24` (Android 7.0) · `targetSdk 35`
 
-## Como abrir
+## Requisitos
 
-1. Abra a pasta no **Android Studio** (Ladybug ou mais novo) em *File › Open*.
-2. Espere o Gradle sincronizar (o Android Studio baixa o Gradle 8.14.3 e as dependências).
-   - Se pedir o *Gradle wrapper*, aceite, ou rode `gradle wrapper` uma vez na pasta.
-3. Rode no emulador ou no celular (▶ Run).
+- Android Studio Ladybug (2024.2) ou mais novo
+- JDK 17 (o que vem com o Android Studio serve)
+- Emulador ou celular com Android 7.0 ou mais novo
+- Internet só para o versículo do dia; o resto funciona offline
 
-O Android Studio pode sugerir atualizar AGP, Kotlin e bibliotecas. Pode aceitar.
+## Como abrir e executar
+
+1. Clone o repositório e abra a pasta no **Android Studio** em *File › Open*.
+2. Espere o Gradle sincronizar (o wrapper baixa o Gradle 8.14.3 e as dependências).
+3. Escolha um emulador ou celular e clique em ▶ **Run**.
+
+Pela linha de comando: `./gradlew assembleDebug` gera `app/build/outputs/apk/debug/app-debug.apk`.
+
+O Android Studio pode sugerir atualizar AGP, Kotlin e bibliotecas. **Não atualize o Kotlin sem atualizar o Ktor junto**: o Ktor 3.1.x combina com o Kotlin 2.1.
+
+## Gerar o APK/AAB assinado
+
+1. Crie a chave uma vez: *Build › Generate Signed App Bundle / APK › Create new…* e salve como `dbv-estuda.jks` na raiz do projeto.
+2. Copie `keystore.properties.exemplo` para `keystore.properties` e preencha as senhas e o alias.
+   (`keystore.properties` e `*.jks` estão no `.gitignore`: a senha não vai para o GitHub.)
+3. Rode `./gradlew assembleRelease` (APK) ou `./gradlew bundleRelease` (AAB).
+   Saída: `app/build/outputs/apk/release/app-release.apk` e `app/build/outputs/bundle/release/app-release.aab`.
+
+Ícone em alta resolução (512×512): `app/src/main/ic_launcher-playstore.png`.
 
 ## Contas de demonstração
 
@@ -33,7 +59,7 @@ Na primeira abertura o app carrega 14 especialidades com 131 perguntas, cria ess
 ## O que o app faz
 
 **Desbravador**
-- *Início*: provas abertas do clube, média geral e últimas atividades.
+- *Início*: versículo do dia (buscado na internet e guardado no banco para funcionar offline), provas abertas do clube, média geral e últimas atividades.
 - *Especialidades*: catálogo com busca e filtro por área, link para os requisitos oficiais no MDA Wiki.
 - *Treino*: escolhe 5, 10, 20 ou todas as perguntas; mostra certo/errado e a explicação depois de cada uma.
 - *Prova*: perguntas fixas definidas pelo instrutor, alternativas embaralhadas, tempo limite opcional, uma entrega por pessoa.
@@ -45,6 +71,26 @@ Na primeira abertura o app carrega 14 especialidades com 131 perguntas, cria ess
 - *Turma*: lista dos desbravadores do clube com média e provas aprovadas; toque para ver o desempenho individual.
 - *Perguntas*: banco de cada especialidade (criar, editar, excluir), nova especialidade, **importar** e **exportar JSON**.
 
+## Arquitetura
+
+```
+UI (Compose)            ViewModel                 Dados
+ui/telas/*.kt   ──>  ui/viewmodel/*.kt  ──>  data/Repositorio ──> Room (Daos)
+  observa StateFlow     regras + estado     data/VersiculoRepositorio ──> Room (cache)
+  chama funções         corrotinas                                 └──> data/remoto/BibliaApi (Ktor)
+```
+
+- As telas só desenham o estado e repassam cliques; não acessam o banco nem abrem corrotinas para gravar.
+- Cada ViewModel junta os `Flow` do Room com `combine` e expõe um `StateFlow` com o estado da tela.
+- `AppContainer` (em `DbvApp.kt`) cria banco, repositórios e o `HttpClient` uma vez só; `viewModelDoApp { }` entrega isso aos ViewModels.
+
+## Tratamento de erros
+
+- `capturar { }` (em `data/Erros.kt`) envolve as operações dos ViewModels; a falha vira mensagem na tela em vez de fechar o app.
+- Rede: timeout, sem internet, HTTP 4xx/5xx e JSON inesperado viram mensagens diferentes (`VersiculoRepositorio.mensagemDeRede`). Sem internet, o card mostra o último versículo salvo.
+- Entradas inválidas (cadastro, nova prova, editor de pergunta, importação de JSON) mostram o motivo na tela.
+- Se a entrega de uma prova falhar ao gravar, as respostas não se perdem e dá para tentar de novo.
+
 ## Banco de dados
 
 ```
@@ -55,6 +101,7 @@ provas ─< prova_perguntas >─ perguntas          provas >─ especialidades
 
 - Perguntas excluídas ficam inativas, e uma pergunta já respondida que é editada vira uma nova versão. Assim o histórico e as revisões continuam corretos.
 - A senha é guardada como hash SHA-256.
+- Tabela `versiculo`: cache do último versículo baixado (uma linha só). Entrou na versão 2 do banco, com `Migration(1, 2)`; quem já tinha o app não perde dados.
 - Arquivo: `dbv_estuda.db` (ver em *App Inspection › Database Inspector* no Android Studio).
 
 ## Adicionar perguntas por JSON
@@ -94,18 +141,24 @@ As perguntas iniciais foram escritas a partir dos temas de cada especialidade. V
 
 ```
 app/src/main/java/com/dbv/estuda/
-├── DbvApp.kt              # Application: banco, repositório, sessão e carga inicial
-├── MainActivity.kt        # Navegação entre telas
+├── DbvApp.kt              # Application + AppContainer (banco, repositórios, HttpClient)
+├── MainActivity.kt        # NavHost: navegação entre telas
 ├── data/
 │   ├── Entidades.kt       # Tabelas Room e resultados de consultas
 │   ├── Daos.kt            # Consultas (inclui relatórios de desempenho)
-│   ├── AppDatabase.kt
+│   ├── AppDatabase.kt     # Banco Room (versão 2) e migração
 │   ├── Repositorio.kt     # Login, provas, notas, importar/exportar, dados demo
-│   └── Sessao.kt          # Usuário logado (SharedPreferences)
+│   ├── VersiculoRepositorio.kt  # API + cache, tradução dos erros de rede
+│   ├── Erros.kt           # capturar { } e mensagens de erro para o usuário
+│   ├── Sessao.kt          # Usuário logado (SharedPreferences)
+│   └── remoto/
+│       ├── ClienteHttp.kt # HttpClient do Ktor (timeout, JSON, expectSuccess)
+│       └── BibliaApi.kt   # Serviço da bible-api.com e DTOs
 └── ui/
     ├── theme/Tema.kt
-    ├── comum/Componentes.kt   # Insígnia, cartões, gráficos
-    └── telas/                 # Acesso, Desbravador, Especialidade, Quiz, Instrutor
+    ├── comum/             # Componentes, gráficos, EstruturaComAbas (bottom bar / rail)
+    ├── viewmodel/         # Um ViewModel por tela + fábrica viewModelDoApp
+    └── telas/             # Acesso, Desbravador, Especialidade, Quiz, Instrutor
 ```
 
 ## Próximos passos possíveis
