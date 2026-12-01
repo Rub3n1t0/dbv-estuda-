@@ -29,11 +29,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,27 +51,26 @@ import com.dbv.estuda.data.CLASSES
 import com.dbv.estuda.data.Papel
 import com.dbv.estuda.data.Usuario
 import com.dbv.estuda.ui.comum.BarraTopo
-import com.dbv.estuda.ui.comum.container
 import com.dbv.estuda.ui.theme.Amarelo
 import com.dbv.estuda.ui.theme.Azul
 import com.dbv.estuda.ui.theme.Cinza
 import com.dbv.estuda.ui.theme.Vermelho
-import kotlinx.coroutines.launch
+import com.dbv.estuda.ui.viewmodel.CadastroViewModel
+import com.dbv.estuda.ui.viewmodel.LoginViewModel
+import com.dbv.estuda.ui.viewmodel.viewModelDoApp
 
 @Composable
 fun TelaLogin(aoEntrar: (Usuario) -> Unit, aoCadastrar: () -> Unit) {
-    val c = container()
-    val escopo = rememberCoroutineScope()
+    val vm = viewModelDoApp { LoginViewModel(it.repo, it.sessao) }
+    val estado by vm.estado.collectAsState()
+    // O que está sendo digitado é estado da tela; a regra de login fica no ViewModel.
     var nome by rememberSaveable { mutableStateOf("") }
     var senha by rememberSaveable { mutableStateOf("") }
-    var erro by remember { mutableStateOf<String?>(null) }
 
-    fun entrar(n: String = nome, s: String = senha) {
-        escopo.launch {
-            val u = c.repo.entrar(n, s)
-            if (u == null) erro = "Nome ou senha incorretos." else { c.sessao.entrar(u); aoEntrar(u) }
-        }
-    }
+    // Quando o ViewModel avisa que entrou, a tela navega (uma vez por usuário).
+    LaunchedEffect(estado.usuario) { estado.usuario?.let(aoEntrar) }
+
+    fun entrar(n: String = nome, s: String = senha) = vm.entrar(n, s)
 
     Column(
         Modifier.fillMaxSize().background(Azul).verticalScroll(rememberScrollState()).imePadding().padding(24.dp),
@@ -88,14 +87,14 @@ fun TelaLogin(aoEntrar: (Usuario) -> Unit, aoCadastrar: () -> Unit) {
         Surface(shape = RoundedCornerShape(20.dp), color = Color.White) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Entrar", style = MaterialTheme.typography.titleLarge, color = Azul)
-                OutlinedTextField(nome, { nome = it; erro = null }, label = { Text("Nome") },
+                OutlinedTextField(nome, { nome = it; vm.limparErro() }, label = { Text("Nome") },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(senha, { senha = it; erro = null }, label = { Text("Senha") },
+                OutlinedTextField(senha, { senha = it; vm.limparErro() }, label = { Text("Senha") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth())
-                erro?.let { Text(it, color = Vermelho) }
-                Button(onClick = { entrar() }, enabled = nome.isNotBlank() && senha.isNotBlank(),
+                estado.erro?.let { Text(it, color = Vermelho) }
+                Button(onClick = { entrar() }, enabled = nome.isNotBlank() && senha.isNotBlank() && !estado.processando,
                     modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Entrar") }
                 TextButton(onClick = aoCadastrar, modifier = Modifier.fillMaxWidth()) { Text("Criar uma conta") }
             }
@@ -120,16 +119,17 @@ fun TelaLogin(aoEntrar: (Usuario) -> Unit, aoCadastrar: () -> Unit) {
 
 @Composable
 fun TelaCadastro(aoVoltar: () -> Unit, aoCriar: (Usuario) -> Unit) {
-    val c = container()
-    val escopo = rememberCoroutineScope()
-    val clubes by c.repo.usuarios.clubes().collectAsState(initial = emptyList())
+    val vm = viewModelDoApp { CadastroViewModel(it.repo, it.sessao) }
+    val estado by vm.estado.collectAsState()
+    val clubes by vm.clubes.collectAsState()
     var nome by rememberSaveable { mutableStateOf("") }
     var senha by rememberSaveable { mutableStateOf("") }
     var papel by rememberSaveable { mutableStateOf(Papel.DESBRAVADOR) }
     var clube by rememberSaveable { mutableStateOf("") }
     var classe by rememberSaveable { mutableStateOf(CLASSES.first()) }
     var menuClasse by remember { mutableStateOf(false) }
-    var erro by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(estado.usuario) { estado.usuario?.let(aoCriar) }
 
     Scaffold(topBar = { BarraTopo("Criar conta", aoVoltar) }) { pad ->
         Column(
@@ -160,19 +160,10 @@ fun TelaCadastro(aoVoltar: () -> Unit, aoCriar: (Usuario) -> Unit) {
                     }
                 }
             }
-            erro?.let { Text(it, color = Vermelho) }
+            estado.erro?.let { Text(it, color = Vermelho) }
             Button(
-                onClick = {
-                    escopo.launch {
-                        try {
-                            val u = c.repo.cadastrar(nome, senha, papel, clube, classe)
-                            c.sessao.entrar(u)
-                            aoCriar(u)
-                        } catch (e: IllegalArgumentException) {
-                            erro = e.message
-                        }
-                    }
-                },
+                onClick = { vm.cadastrar(nome, senha, papel, clube, classe) },
+                enabled = !estado.processando,
                 modifier = Modifier.fillMaxWidth().height(48.dp),
             ) { Text("Criar conta") }
             Text("Os dados ficam salvos neste aparelho.", color = Cinza, style = MaterialTheme.typography.bodySmall,
