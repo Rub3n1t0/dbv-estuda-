@@ -252,3 +252,18 @@ class Conversores {
         return List(arr.length()) { arr.getString(it) }
     }
 }
+
+// ---------- Cache da API externa ----------
+
+/**
+ * Último versículo baixado da bible-api.com. Tem sempre uma linha só (id = 1):
+ * cada busca nova substitui a anterior. Assim o card funciona sem internet.
+ */
+@Entity(tableName = "versiculo")
+data class Versiculo(
+    @PrimaryKey val id: Int = 1,
+    val referencia: String,
+    val texto: String,
+    val traducao: String,
+    val buscadoEm: Long,
+)

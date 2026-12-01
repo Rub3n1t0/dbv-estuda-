@@ -207,3 +207,16 @@ abstract class DesempenhoDao {
     )
     abstract fun turma(clube: String): Flow<List<DesbravadorResumo>>
 }
+
+@Dao
+interface VersiculoDao {
+    /** Insere ou substitui (a chave é sempre 1). */
+    @Upsert
+    suspend fun salvar(v: Versiculo)
+
+    @Query("SELECT * FROM versiculo WHERE id = 1")
+    fun observar(): Flow<Versiculo?>
+
+    @Query("SELECT * FROM versiculo WHERE id = 1")
+    suspend fun ultimo(): Versiculo?
+}

@@ -24,6 +24,8 @@ suspend fun <T> capturar(bloco: suspend () -> T): Result<T> =
 fun mensagemAmigavel(e: Throwable, padrao: String = "Algo deu errado. Tente de novo."): String = when (e) {
     // lançadas pelos require(...) do Repositorio, já com a mensagem pronta para a tela
     is IllegalArgumentException -> e.message ?: padrao
+    // falha de rede já traduzida pelo VersiculoRepositorio
+    is ErroDeRede -> e.message ?: padrao
     is JSONException -> "Arquivo JSON inválido: ${e.message}"
     is SQLiteException -> "Não foi possível acessar os dados salvos no aparelho."
     else -> padrao

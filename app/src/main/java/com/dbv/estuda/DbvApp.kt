@@ -5,7 +5,10 @@ import android.util.Log
 import com.dbv.estuda.data.AppDatabase
 import com.dbv.estuda.data.Repositorio
 import com.dbv.estuda.data.Sessao
+import com.dbv.estuda.data.VersiculoRepositorio
 import com.dbv.estuda.data.capturar
+import com.dbv.estuda.data.remoto.BibliaApi
+import com.dbv.estuda.data.remoto.criarClienteHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,6 +19,10 @@ class AppContainer(app: Application) {
     val db = AppDatabase.obter(app)
     val repo = Repositorio(db)
     val sessao = Sessao(app)
+
+    // Rede: um HttpClient só para o app inteiro.
+    private val http = criarClienteHttp()
+    val versiculos = VersiculoRepositorio(BibliaApi(http), db.versiculos())
 }
 
 class DbvApp : Application() {
